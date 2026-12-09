@@ -1,16 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Practice stack - EC2 with nginx, Security Group and S3 bucket
+Description: Practice stack - VPC, EC2 with nginx, Security Group and S3 bucket
 
 Parameters:
   InstanceType:
     Type: String
     Default: t3.micro
     AllowedValues: [t3.micro, t3.small]
-    Description: EC2 instance size
   KeyName:
     Type: String
     Default: ''
-    Description: Existing key pair name (leave empty to skip SSH key)
+    Description: Existing key pair name (leave empty to skip)
   SSHLocation:
     Type: String
     Default: 0.0.0.0/0
@@ -23,10 +22,67 @@ Conditions:
   HasKey: !Not [!Equals [!Ref KeyName, '']]
 
 Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc'
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-igw'
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-public-subnet'
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-public-rt'
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
   WebSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: Allow HTTP and SSH
+      VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
@@ -42,10 +98,12 @@ Resources:
 
   WebServer:
     Type: AWS::EC2::Instance
+    DependsOn: PublicRoute
     Properties:
       InstanceType: !Ref InstanceType
       ImageId: !Ref LatestAmiId
       KeyName: !If [HasKey, !Ref KeyName, !Ref 'AWS::NoValue']
+      SubnetId: !Ref PublicSubnet
       SecurityGroupIds:
         - !GetAtt WebSecurityGroup.GroupId
       UserData:
@@ -75,9 +133,9 @@ Outputs:
   WebsiteURL:
     Description: Open this in your browser
     Value: !Sub 'http://${WebServer.PublicDnsName}'
+  VpcId:
+    Value: !Ref VPC
   InstanceId:
     Value: !Ref WebServer
   BucketName:
     Value: !Ref AssetsBucket
-  BucketArn:
-    Value: !GetAtt AssetsBucket.Arn
