@@ -1,0 +1,5 @@
+template-file-path: web-stack.yml
+parameters:
+  InstanceType: t3.micro
+  KeyName: ""
+  SSHLocation: 0.0.0.0/0
